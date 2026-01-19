@@ -1,0 +1,22 @@
+{
+  "name": "entra-oidc-token-helper",
+  "version": "1.0.0",
+  "description": "Local web application to help test OIDC Token Exchange with Azure AD (Entra ID)",
+  "main": "oidc-server.js",
+  "scripts": {
+    "start": "node oidc-server.js"
+  },
+  "keywords": [
+    "azure",
+    "entra-id",
+    "oidc",
+    "token-exchange",
+    "federated-identity",
+    "azure-ad"
+  ],
+  "author": "",
+  "license": "MIT",
+  "engines": {
+    "node": ">=14.0.0"
+  }
+}

@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OIDC Token & CLI Helper</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 20px; max-width: 800px; margin: 0 auto; background-color: #f4f4f4; }
+        .container { background-color: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        h1 { color: #0078d4; margin-top: 0; }
+        .form-group { margin-bottom: 20px; }
+        label { display: block; margin-bottom: 5px; font-weight: 600; color: #333; }
+        input[type="text"], select, textarea { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box; font-family: monospace; }
+        input[readonly] { background-color: #f9f9f9; color: #666; }
+        button { background-color: #0078d4; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-right: 10px; }
+        button:hover { background-color: #005a9e; }
+        button.secondary { background-color: #e0e0e0; color: #333; }
+        button.secondary:hover { background-color: #c0c0c0; }
+        .output-group { margin-top: 30px; border-top: 2px solid #eee; padding-top: 20px; }
+        .help-text { font-size: 12px; color: #666; margin-top: 4px; }
+        .flex-row { display: flex; gap: 10px; }
+        .flex-item { flex: 1; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>OIDC Token Exchange Helper</h1>
+        <p>Configure parameters to generate Azure CLI login commands and OIDC token requests.</p>
+
+        <div class="form-group">
+            <label for="environment">Environment</label>
+            <select id="environment" onchange="updateCalculations()">
+                <option value="AzureCloud">Azure Public Cloud</option>
+                <option value="AzureChinaCloud">Azure China Cloud</option>
+            </select>
+        </div>
+
+        <div class="flex-row">
+            <div class="form-group flex-item">
+                <label for="tenantId">Tenant ID</label>
+                <input type="text" id="tenantId" placeholder="00000000-0000-0000-0000-000000000000" oninput="updateCalculations()">
+            </div>
+            <div class="form-group flex-item">
+                <label for="clientId">Service Principal ID (Client ID)</label>
+                <input type="text" id="clientId" placeholder="11111111-1111-1111-1111-111111111111" oninput="updateCalculations()">
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="clientSecret">Client Secret (for local token generation)</label>
+            <input type="password" id="clientSecret" placeholder="Client secret value" oninput="updateCalculations()">
+        </div>
+
+        <div class="form-group" style="background-color: #fafafa; padding: 15px; border-radius: 4px; border: 1px solid #eee;">
+            <label style="color: #0078d4;">FMI Composition</label>
+            <div class="flex-row">
+                <div class="form-group flex-item">
+                    <label for="hostId">Host ID</label>
+                    <input type="text" id="hostId" placeholder="UUID" oninput="updateFmiFromComponents()">
+                </div>
+                <div class="form-group flex-item">
+                    <label for="serviceEndpointId">Service Endpoint ID</label>
+                    <div class="flex-row" style="gap: 5px;">
+                        <input type="text" id="serviceEndpointId" placeholder="UUID" oninput="updateFmiFromComponents()">
+                        <button type="button" class="secondary" onclick="generateUuid('serviceEndpointId'); updateFmiFromComponents()" style="width: auto; padding: 10px;">↻</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="fmiPath">FMI Path (Auto-generated)</label>
+            <input type="text" id="fmiPath" placeholder="sc/{hostId}/{serviceEndpointId}" readonly style="background-color: #f0f0f0; color: #555;">
+            <div class="help-text">Derived from Host ID and Service Endpoint ID.</div>
+            
+            <div style="margin-top: 10px; display: flex; align-items: center;">
+                 <input type="checkbox" id="includeFmi" checked onchange="updateCalculations()" style="width: auto; margin-right: 8px;">
+                 <label for="includeFmi" style="display: inline; font-weight: normal; font-size: 14px; margin-bottom: 0;">Include <code>fmi_path</code> param in request body (Requires 1st-Party permissions)</label>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="scopes">Scopes</label>
+            <input type="text" id="scopes" value="api://AzureADTokenExchange/.default">
+        </div>
+
+        <div class="form-group">
+            <label for="correlationId">Correlation ID</label>
+            <div class="flex-row">
+                <input type="text" id="correlationId" readonly>
+                <button type="button" class="secondary" onclick="generateCorrelationId()" style="width: auto;">Refresh</button>
+            </div>
+        </div>
+
+        <h3>Generated FIC Details</h3>
+        <div class="form-group">
+            <label for="issuer">Issuer (Derived from Environment & Tenant)</label>
+            <div class="flex-row">
+                <input type="text" id="issuer" readonly>
+                <button type="button" class="secondary" onclick="copyToClipboard('issuer')" style="width: auto;">Copy</button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="subject">Subject (Derived from FMI Path)</label>
+            <div class="flex-row">
+                <input type="text" id="subject" readonly>
+                <button type="button" class="secondary" onclick="copyToClipboard('subject')" style="width: auto;">Copy</button>
+            </div>
+        </div>
+
+        <!-- Request Preview Section -->
+        <div class="form-group" style="background-color: #f0f6fa; padding: 20px; border-radius: 8px; border: 1px solid #cce3f0;">
+            <h3 style="margin-top: 0; color: #005a9e;">Request Preview</h3>
+            <p class="help-text">Review the details that will be sent to Entra ID.</p>
+            
+            <div class="form-group">
+                <label>Target URL (POST)</label>
+                <input type="text" id="previewUrl" readonly style="font-family: monospace; color: #d13438; background-color: white;">
+            </div>
+            
+            <div class="form-group">
+                <label>Body Parameters (application/x-www-form-urlencoded)</label>
+                <div id="previewBody" style="background: white; padding: 15px; border: 1px solid #ddd; border-radius: 4px; font-family: 'Consolas', 'Monaco', monospace; font-size: 13px; color: #333; line-height: 1.5;"></div>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <button type="button" onclick="executeExchange()" style="background-color: #0078d4; width: 100%; padding: 15px; font-size: 16px;">Execute Exchange Request</button>
+            <p class="help-text" style="color: #666;">This request mimics <code>test-token-exchange.ts</code>. The request will be proxied through the local node server to avoid CORS.</p>
+        </div>
+
+        <div class="output-group">
+            <h3>Request Result</h3>
+            <div id="statusMessage" style="margin-bottom: 10px; font-weight: bold;"></div>
+            
+            <div class="form-group">
+                <label for="exchangeResult">Token Response</label>
+                <textarea id="exchangeResult" rows="5" readonly placeholder="Result will appear here..."></textarea>
+            </div>
+            
+            <h3>Local Script Execution</h3>
+            <p style="font-size: 0.9em; color: #666;">Run this command to fetch the OIDC token using <code>test-token-exchange.ts</code> locally.</p>
+            <div class="form-group">
+                <label for="scriptCommand">Node.js Command</label>
+                <div class="flex-row">
+                    <textarea id="scriptCommand" rows="4" readonly style="font-family: monospace; font-size: 12px;"></textarea>
+                </div>
+                <div style="margin-top: 10px;">
+                    <button type="button" onclick="copyToClipboard('scriptCommand')">Copy Command</button>
+                </div>
+            </div>
+
+            <div class="output-group">
+            <h3>CLI Command Generation</h3>
+            
+            <div class="form-group">
+                <label>Command Pattern</label>
+                <div style="background-color: #f0f0f0; padding: 10px; border-radius: 4px; font-family: monospace; font-size: 12px; color: #555; overflow-x: auto;">
+                    az login --service-principal -u "${servicePrincipalId}" --tenant "${tenantId}" --allow-no-subscriptions --federated-token "${federatedToken}"
+                </div>
+            </div>
+
+            <div class="flex-row">
+                <div class="form-group flex-item">
+                    <label for="cliTenantId">Tenant ID</label>
+                    <input type="text" id="cliTenantId" oninput="updateCliCommand()">
+                </div>
+                <div class="form-group flex-item">
+                    <label for="cliClientId">Service Principal ID</label>
+                    <input type="text" id="cliClientId" oninput="updateCliCommand()">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="federatedToken">Federated Token (OIDC Token)</label>
+                <textarea id="federatedToken" rows="3" placeholder="Paste your OIDC token here..." oninput="updateCliCommand()"></textarea>
+            </div>
+
+            <div class="form-group">
+                <label for="cliCommand">Azure CLI Login Command</label>
+                <div class="flex-row">
+                    <textarea id="cliCommand" rows="4" readonly></textarea>
+                </div>
+                <div style="margin-top: 10px;">
+                    <button type="button" onclick="copyToClipboard('cliCommand')">Copy Command</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            generateCorrelationId();
+            updateCalculations();
+        });
+
+        function generateCorrelationId() {
+            document.getElementById('correlationId').value = crypto.randomUUID();
+        }
+
+        function generateUuid(elementId) {
+             document.getElementById(elementId).value = crypto.randomUUID();
+        }
+
+        function updateFmiFromComponents() {
+            const hostId = document.getElementById('hostId').value.trim();
+            const serviceEndpointId = document.getElementById('serviceEndpointId').value.trim();
+            
+            if (hostId && serviceEndpointId) {
+                const fmi = `sc/${hostId}/${serviceEndpointId}`;
+                document.getElementById('fmiPath').value = fmi;
+                updateCalculations();
+            }
+        }
+
+        // function syncFields(sourceId, targetId) { ... } // Removed as no longer needed for decoupling
+
+        function updateCalculations() {
+            const env = document.getElementById('environment').value;
+            const tenantId = document.getElementById('tenantId').value.trim() || '{tenantId}';
+            const fmiPath = document.getElementById('fmiPath').value.trim();
+            const clientId = document.getElementById('clientId').value.trim() || '{clientId}';
+
+            // Independent Update: Top fields no longer sync to CLI fields
+            
+            // Update Issuer based on Environment
+            let issuerBase = '';
+            if (env === 'AzureCloud') {
+                issuerBase = 'https://login.microsoftonline.com/';
+            } else if (env === 'AzureChinaCloud') {
+                issuerBase = 'https://login.chinacloudapi.cn/';
+            }
+            
+            // Standard V2 issuer format, might need adjustment based on specific FMI requirements
+            document.getElementById('issuer').value = `${issuerBase}${tenantId}/v2.0`;
+
+            // Smart Subject Generation (New Logic)
+            // Pattern: /eid1/c/{cloudEnvironmentCode}/t/{base64TenantId}/a/{base64AppId}/{fmi_path}
+            
+            let cloudCode = 'pub';
+            if (env === 'AzureChinaCloud') {
+                cloudCode = 'chn';
+            }
+
+            let base64TenantId = '{base64TenantId}';
+            let base64AppId = '{base64AppId}';
+
+            if (tenantId !== '{tenantId}') {
+                try {
+                    base64TenantId = btoa(tenantId);
+                } catch (e) { base64TenantId = 'INVALID_BASE64'; }
+            }
+            
+            if (clientId !== '{clientId}') {
+                try {
+                    base64AppId = btoa(clientId);
+                } catch (e) { base64AppId = 'INVALID_BASE64'; }
+            }
+
+            if (fmiPath) {
+                // Ensure fmiPath doesn't start with slash for this specific pattern concatenation if it's sc/...
+                // But the user pattern shows /{fmi_path}, so likely we just append it.
+                // Assuming fmiPath is "sc/..."
+                
+                // If FMI Path is empty, we don't show full subject
+                const subject = `/eid1/c/${cloudCode}/t/${base64TenantId}/a/${base64AppId}/${fmiPath}`;
+                document.getElementById('subject').value = subject;
+            } else {
+                document.getElementById('subject').value = '';
+            }
+
+            updateCliCommand();
+            updateScriptCommand();
+        }
+
+        function updateScriptCommand() {
+            const env = document.getElementById('environment').value;
+            const tenantId = document.getElementById('tenantId').value.trim() || '{tenantId}';
+            const clientId = document.getElementById('clientId').value.trim() || '{clientId}';
+            const clientSecret = document.getElementById('clientSecret').value.trim() || '{clientSecret}';
+            const fmiPathRaw = document.getElementById('fmiPath').value.trim();
+            const includeFmi = document.getElementById('includeFmi').checked;
+            const fmiPath = includeFmi ? (fmiPathRaw || '{fmiPath}') : '';
+            const scope = document.getElementById('scopes').value.trim() || 'api://AzureADTokenExchange/.default';
+
+            // Constructing a cross-platform friendly command using environment variables
+            // Ideally use cross-env if available, or just standard export/set
+            
+            // Using a generic format that works in PowerShell (likely user's environment)
+            const psCommand = `$env:AZURE_ENVIRONMENT='${env}'; $env:AZURE_TENANT_ID='${tenantId}'; $env:AZURE_CLIENT_ID='${clientId}'; $env:AZURE_CLIENT_SECRET='${clientSecret}'; $env:AZURE_FMI_PATH='${fmiPath}'; $env:AZURE_SCOPE='${scope}'; npx ts-node test-token-exchange.ts`;
+            
+            const scriptCommandEl = document.getElementById('scriptCommand');
+            if (scriptCommandEl) {
+                scriptCommandEl.value = psCommand;
+            }
+
+            updateRequestPreview();
+        }
+
+        function updateRequestPreview() {
+            const env = document.getElementById('environment').value;
+            const tenantId = document.getElementById('tenantId').value.trim() || '{tenantId}';
+            const clientId = document.getElementById('clientId').value.trim() || '{clientId}';
+            const clientSecret = document.getElementById('clientSecret').value.trim() ? '********' : '{clientSecret}';
+            const fmiPath = document.getElementById('fmiPath').value.trim() || '{fmiPath}';
+            const scope = document.getElementById('scopes').value.trim();
+            const includeFmi = document.getElementById('includeFmi').checked;
+
+            // Determine Authority
+            let authority = '';
+            if (env === 'AzureCloud') authority = 'https://login.microsoftonline.com';
+            else if (env === 'AzureChinaCloud') authority = 'https://login.chinacloudapi.cn';
+            
+            const tokenEndpoint = `${authority}/${tenantId}/oauth2/v2.0/token`;
+            
+            document.getElementById('previewUrl').value = tokenEndpoint;
+
+            let bodyHtml = `
+<span style="color: #888;">client_id:</span>     <span style="color: #000; font-weight: bold;">${clientId}</span>
+<span style="color: #888;">client_secret:</span> <span style="color: #000;">${clientSecret}</span>
+<span style="color: #888;">scope:</span>         <span style="color: #005a9e;">${scope}</span>
+<span style="color: #888;">grant_type:</span>    <span style="color: #000;">client_credentials</span>`.trim();
+
+            if (includeFmi) {
+                bodyHtml += `\n<span style="color: #888;">fmi_path:</span>      <span style="color: #a80000; font-weight: bold;">${fmiPath}</span>`;
+            }
+
+            document.getElementById('previewBody').innerHTML = bodyHtml.replace(/\n/g, '<br>');
+        }
+
+        async function executeExchange() {
+            const env = document.getElementById('environment').value;
+            const tenantId = document.getElementById('tenantId').value.trim();
+            const clientId = document.getElementById('clientId').value.trim();
+            const clientSecret = document.getElementById('clientSecret').value.trim();
+            const fmiPath = document.getElementById('fmiPath').value.trim();
+            const scope = document.getElementById('scopes').value.trim();
+            const includeFmi = document.getElementById('includeFmi').checked;
+            
+            const statusDiv = document.getElementById('statusMessage');
+            const resultArea = document.getElementById('exchangeResult');
+            const tokenInput = document.getElementById('federatedToken');
+
+            if (!statusDiv || !resultArea) {
+                console.error('Status, Result, or Token Input element not found');
+                 // Create fallback if statusDiv missing to ensure error visible
+                 alert("One of the result elements is missing in the HTML structure.");
+                return;
+            }
+
+            if (!tenantId || !clientId || !clientSecret || (includeFmi && !fmiPath)) {
+                statusDiv.innerText = "Please fill in Tenant ID, Client ID, Client Secret" + (includeFmi ? ", and FMI Path components." : ".");
+                statusDiv.style.color = "red";
+                // Focus on the first empty field? (Simpler just to return)
+                return;
+            }
+
+            // Determine Authority
+            let authority = '';
+            if (env === 'AzureCloud') authority = 'https://login.microsoftonline.com';
+            else if (env === 'AzureChinaCloud') authority = 'https://login.chinacloudapi.cn';
+            
+            const tokenEndpoint = `${authority}/${tenantId}/oauth2/v2.0/token`;
+
+            statusDiv.innerText = "Executing request via Local Proxy...";
+            statusDiv.style.color = "#0078d4";
+            resultArea.value = "";
+
+            const requestBody = {
+                    client_id: clientId,
+                    client_secret: clientSecret,
+                    scope: scope,
+                    grant_type: 'client_credentials'
+            };
+            
+            if (includeFmi) {
+                requestBody.fmi_path = fmiPath;
+            }
+
+            // Prepare payload for local proxy
+            const proxyPayload = {
+                url: tokenEndpoint,
+                body: requestBody
+            };
+
+            try {
+                // Use absolute URL to allow running from file:// or http://localhost:3003
+                const response = await fetch('http://localhost:3003/api/proxy-token', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(proxyPayload),
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`HTTP ${response.status}: ${errorText}`);
+                }
+
+                const data = await response.json();
+                resultArea.value = JSON.stringify(data, null, 2);
+                statusDiv.innerText = "Success!";
+                statusDiv.style.color = "green";
+
+                if (data.access_token) {
+                     tokenInput.value = data.access_token;
+                     updateCliCommand(); // Auto-update the CLI command with the new token
+                }
+
+            } catch (error) {
+                resultArea.value = `Error: ${error.message}\n\nMake sure you are running the local server 'node oidc-server.js' and accessing this page at http://localhost:3003`;
+                statusDiv.innerText = "Failed";
+                statusDiv.style.color = "red";
+            }
+        }
+
+        function updateCliCommand() {
+            const tenantId = document.getElementById('cliTenantId').value.trim() || '{tenantId}';
+            const clientId = document.getElementById('cliClientId').value.trim() || '{clientId}';
+            const token = document.getElementById('federatedToken').value.trim() || '{federatedToken}';
+
+            const command = `az login --service-principal -u "${clientId}" --tenant "${tenantId}" --allow-no-subscriptions --federated-token "${token}"`;
+            document.getElementById('cliCommand').value = command;
+        }
+
+        function copyToClipboard(elementId) {
+            const copyText = document.getElementById(elementId);
+            copyText.select();
+            copyText.setSelectionRange(0, 99999); // For mobile devices
+            navigator.clipboard.writeText(copyText.value);
+            
+            // Visual feedback could be added here
+            const originalText = copyText.value;
+            // distinct visual cue handling omitted for brevity
+        }
+    </script>
+</body>
+</html>
