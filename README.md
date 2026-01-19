@@ -19,8 +19,8 @@ A local web application designed to help developers test and debug OIDC Token Ex
 
 1. Clone this repository:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/REPO_NAME.git
-   cd REPO_NAME
+   git clone https://github.com/rm-dmiri/entra-oidc-token-helper.git
+   cd entra-oidc-token-helper
    ```
 
 2. Start the server:
